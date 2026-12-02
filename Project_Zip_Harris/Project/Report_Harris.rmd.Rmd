@@ -1,0 +1,269 @@
+---
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r}
+library(corrplot)
+library(tidyverse)
+library(dplyr)
+library(readr)
+library(ggplot2)
+
+```
+
+# Summary
+This report focuses on finding correlations between salary and other aspects such as geographic and skillset. This report will also explore how other attributes changed over time. The dataset is mostly cleaned, so I checked it for missing, null, or duplicate data.I created a few attributes for analysis.
+
+# Purpose
+The goal of this project is to find patterns in salaries
+
+
+# Data
+This data set comes from Kaggle, as a partial set with 100060 observations and 18 attributes. The full data set contains 800000+ observations.
+
+
+
+
+```{r}
+df <- read.csv("skill_salary_percentiles.csv")
+head(df)
+dim(df)
+```
+
+
+```{r}
+glimpse(df)
+```
+
+
+```{r}
+names(df)
+```
+```{r}
+summary(df)
+```
+
+```{r}
+colSums(is.na(df))
+```
+
+```{r}
+
+# Turn dates into year-month-day data type, not as a string
+
+df <- df %>%
+  mutate(
+    posted_month = ym(posted_month), across
+    (c(
+        salary_mid_local,
+        salary_min_usd,
+        salary_max_usd,
+        salary_mid_usd
+      ),
+      as.numeric))
+glimpse(df)
+```
+```{r}
+
+# make categorical text consistent
+
+df <- df %>%
+  mutate(
+    country = str_to_upper(country),
+    currency = str_to_upper(currency),
+    country_name = str_to_title(country_name),
+    region_group = str_to_title(region_group),
+    role_family = str_to_lower(role_family),
+    seniority = str_to_lower(seniority),
+    company = str_squish(company),
+    job_title = str_squish(job_title),
+    industry_category = str_squish(industry_category))
+glimpse(df)
+```
+```{r}
+
+# Handle missing values
+
+df <- df %>%
+  mutate(
+    seniority_display = replace_na(seniority, "unknown"),
+    industry_display = replace_na(industry_category, "unknown")
+  )
+```
+```{r}
+
+
+# Check for duplicate id's
+
+sum(duplicated(df$posting_id))
+
+dupes <- df %>%
+  add_count(posting_id, name = "id_count") %>%
+  filter(id_count > 1) %>%
+  arrange(posting_id, job_title)
+dupes
+
+# clearly these postings with duplicate id's can have repeated posting dates, multiple job positions, different countries, etc. So these shouldn't be a problem.
+
+```
+```{r}
+
+# check is any salaries are under 0 or have a lower max than min
+
+df %>%
+  filter(
+    salary_mid_local <= 0 |
+      salary_min_usd <= 0 |
+      salary_max_usd <= 0 |
+      salary_mid_usd <= 0)
+invalid_salary <- df %>%
+  filter(
+    salary_min_usd > salary_max_usd)
+invalid_salary
+```
+```{r}
+
+# final data set used for analysis
+
+salary <- df %>%
+  filter(
+    !is.na(posting_id), !is.na(posted_month), !is.na(company), !is.na(country_name), !is.na(salary_mid_usd)) %>%
+  select(posting_id, posted_month, country, country_name, region_group, company, company_domain, job_title, role_family, seniority, industry_category, skills, currency, salary_mid_local, salary_min_usd, salary_max_usd, salary_mid_usd
+  )
+
+
+```
+
+# EDA
+
+
+```{r}
+
+options(scipen = 999)
+
+# summary statistics of salary_mid_usd
+
+salary %>%
+  summarize(
+    min = min(salary_mid_usd),
+    q1 = quantile(salary_mid_usd,.25),
+    median = median(salary_mid_usd),
+    mean = mean(salary_mid_usd),
+    q3 = quantile(salary_mid_usd,.75),
+    max = max(salary_mid_usd)
+  )
+
+# distribution of salary_mid_usd
+
+ggplot(salary, aes(x = salary_mid_usd)) + geom_histogram(bins = 50)
+
+# A strong right skew appears
+
+```
+```{r}
+
+# log transformed distribution
+
+ggplot(salary, aes(x = salary_mid_usd)) + geom_histogram(bins = 50) + scale_x_log10()
+
+
+```
+# geographic analysis
+
+```{r}
+
+# median salary by country (using salary_mid_usd)
+
+country_salary <- salary %>%
+  group_by(country_name) %>%
+  summarize(median_salary = median(salary_mid_usd), postings = n()) %>%
+  filter(postings > 50)
+
+# bar chart to show
+
+ggplot(country_salary, aes(reorder(country_name, median_salary), median_salary)) + geom_col() + coord_flip() + labs(title = "Median salary by Country", x = "Countries", y = "Median Salary")
+```
+
+# Role family Analysis
+
+```{r}
+
+
+
+ggplot(salary,aes(x = reorder(role_family,salary_mid_usd,median), y = salary_mid_usd)) + geom_boxplot() + coord_flip() + labs(title = "Median Salary by Role Family", x = "Role Family", y = "Median Salary")
+
+ggplot(salary,aes(x = reorder(role_family,salary_mid_usd,median), y = salary_mid_usd)) + geom_boxplot() + scale_y_log10() + coord_flip() + labs(title = "Median Salary by Role Family (Scaled)", x = "Role Family", y = "Median Salary")
+```
+```{r}
+ggplot(salary,aes(seniority, salary_mid_usd)) + geom_boxplot() + labs(title = "Median Salary by Senority", x = "Senority", y = "Median Salary")
+
+ggplot(salary,aes(seniority, salary_mid_usd)) + geom_boxplot() + scale_y_log10() + labs(title = "Median Salary by Senority (Scaled)", x = "Senority", y = "Median Salary")
+```
+
+# Industry analysis
+
+```{r}
+
+# Salary distributions by industry
+
+industry_salary <- salary %>%
+  filter(!is.na(industry_category)) %>%
+  group_by(industry_category) %>%
+  summarize(median_salary = median(salary_mid_usd),n = n()) %>%
+  filter(n > 100)
+
+# bar chart to show
+
+ggplot(industry_salary, aes(reorder(industry_category, median_salary), median_salary)) + geom_col() + coord_flip() + labs(title = "Median Salary by Industry", x = "Median Salary", y = "Industry")
+
+```
+# Salary changes over time
+
+```{r}
+
+# median salary for an indicated month
+
+monthly_salary <- salary %>%
+  group_by(posted_month) %>%
+  summarize(median_salary = median(salary_mid_usd)
+  )
+
+# line chart to show
+
+ggplot(monthly_salary, aes(posted_month, median_salary)) + geom_line(size = 1) + geom_smooth(method = "lm", se = FALSE, color = "red") + labs(title = "Median Salary Over Time", x = "Year", y = "Median Salary")
+
+
+```
+# Hiring trends
+
+```{r}
+
+# line chart for postings per month over time
+
+salary %>%
+  count(posted_month) %>%
+  ggplot(aes(posted_month, n)) + geom_line() + geom_smooth(method = "lm", se = FALSE, color = "red") + labs(title = "Job Postings Over Time", x = "Year", y = "Job Postings")
+```
+# Correlation Analysis
+
+```{r}
+
+num_data <- salary %>%
+  select(salary_min_usd, salary_max_usd, salary_mid_usd)
+
+cor_matrix <- cor(num_data, use = "complete.obs")
+
+corrplot(cor_matrix, method = "color")
+
+```
+# Conclusion
+
+* Switzerland, Ireland, and the United States pay the highest salaries on average
+* Product, Data, and Operations role families pay the highest salaries on average
+* Seniority seemed to have a great impact on pay, higher positions paying more than double than lower positions occasionally
+* Salaries have increased recently since 2026, salaries seemed to be erratic and inconsistent throughout the months
+
+# References
+* Dataset retrieved from Kaggle. https://www.kaggle.com/datasets/harshitkz/skill-salary-percentiles-global
